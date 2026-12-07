@@ -55,8 +55,27 @@ const adopt = (server) => {
 };
 const dropTransient = (k, v) => (k === 'current' || k === 'theme' ? undefined : v);
 
+// 下载题库时显示进度（经 Tailscale 中继时可能比较慢）
+const getBank = async () => {
+  const r = await fetch('/api/bank');
+  if (r.status === 401) { location.reload(); throw new Error('需要口令'); }
+  if (!r.ok || !r.body) throw new Error(`/api/bank ${r.status}`);
+  const el = document.getElementById('loading');
+  const reader = r.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    if (el) el.firstChild.textContent = `正在下载题库… ${(got / 1024).toFixed(0)} KB`;
+  }
+  return JSON.parse(await new Blob(chunks).text());
+};
+
 App.load = async () => {
-  const [bank, server] = await Promise.all([getJSON('/api/bank'), getJSON('/api/state')]);
+  const [bank, server] = await Promise.all([getBank(), getJSON('/api/state')]);
   App.bank = bank;
   App.byId = Object.fromEntries(bank.map((q) => [q.id, q]));
   adopt(server);
@@ -66,7 +85,7 @@ App.load = async () => {
     Object.assign(App.state, { records: local.records, excluded: local.excluded || {}, round: local.round || App.state.round });
     App.save(true);
   }
-  const ORDER = ['C++', '操作系统', '计算机网络', '计算机组成', '数据结构与算法', '数据库', '多线程与并发', '手撕代码', '概率与智力', '量化业务', 'Python与工程', '项目与BQ'];
+  const ORDER = ['C++', '操作系统', '计算机网络', '计算机组成', '数据结构与算法', '数据库', '设计模式', '大模型与Agent', '多线程与并发', '手撕代码', '概率与智力', '量化业务', 'Python与工程', '项目与BQ'];
   const rank = (c) => (ORDER.includes(c) ? ORDER.indexOf(c) : ORDER.length);
   App.cats = [...new Set(bank.map((q) => q.category))].sort((a, b) => rank(a) - rank(b));
   App.sources = [...new Set(bank.map((q) => q.source))];

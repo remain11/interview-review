@@ -65,7 +65,7 @@ check(await ev(`return !!App.state.excluded['${exId}'] && App.state.current!=='$
 
 // 题库页
 await ev(`location.hash='#/bank'`); await sleep(400);
-check(await ev(`return document.querySelectorAll('.bank-row').length`) === 60, '题库分页显示 60 条');
+check(await ev(`return document.querySelectorAll('.bank-row').length`) === 60, "题库分页显示 60 条");
 await ev(`const k=document.querySelector('#kw'); k.value='虚函数'; k.dispatchEvent(new Event('input'))`); await sleep(500);
 const n = await ev(`return document.querySelectorAll('.bank-row').length`);
 check(n > 3 && n < 60, '搜索“虚函数”: ' + n + ' 条');

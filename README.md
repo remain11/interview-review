@@ -2,7 +2,20 @@
 
 在本地跑的面试八股刷题网站。一次只出一道题，先自评「不知道 / 模糊 / 熟悉」，选完才显示答案。标成熟悉的题之后不再出现，题目会越刷越少。
 
-自带 451 道题，来自[小林coding](https://xiaolincoding.com/)的面试题系列，覆盖 C++、操作系统、计算机网络、MySQL、数据结构与算法。
+自带 575 道题，来自[小林coding](https://xiaolincoding.com/)的面试题系列，覆盖 C++、操作系统、计算机网络、MySQL、数据结构与算法、大模型与 Agent。
+
+## 界面预览
+
+<p align="center">
+  <img src="docs/screenshots/01-review.png" width="49%" alt="刷题：先自评，再看答案">
+  <img src="docs/screenshots/02-bank.jpg" width="49%" alt="题库：搜索、筛选、停用">
+</p>
+<p align="center">
+  <img src="docs/screenshots/03-stats.png" width="49%" alt="统计：分类进度和最近 30 天">
+  <img src="docs/screenshots/04-settings.png" width="49%" alt="设置：刷题范围和重置">
+</p>
+
+> 截图是本地加了自己的题库后的界面（共 848 题）；仓库自带的 575 道小林coding 题目开箱即用。
 
 ## 快速开始
 
@@ -49,13 +62,15 @@ python -X utf8 server.py      # Windows 也可以直接双击 start.bat
 | `data/state.json` | 答题进度。每次写入前备份到 `state.bak.json`，每天另存一份到 `data/backups/` |
 | `data/token.txt` | `--lan` 模式的访问口令 |
 
-进度和口令都在 `.gitignore` 里，不会被提交。
+进度和口令都在 `.gitignore` 里，不会被提交。`data/bank/` 下除了公开的 `xiaolin_*.json`，其他个人题库文件默认也只在本地使用，不会上传。
 
 ### 更新小林coding 题库
 
 ```bash
 python -X utf8 tools/scrape_xiaolin.py            # 重新抓取
 python -X utf8 tools/scrape_xiaolin.py --cached   # 只用 scrape/ 下的缓存重新解析
+python -X utf8 tools/scrape_extra.py              # 大模型与 Agent 专栏；设计模式部分输出为本地个人题库
+python -X utf8 tools/scrape_extra.py --cached     # 用缓存重新解析
 ```
 
 题目 `id` 按「页面 + 序号」生成，只要 `id` 不变进度就不会丢。原文如果增删了题目，序号会错位，更新前建议先在设置页导出一份进度。

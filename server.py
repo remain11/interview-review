@@ -15,6 +15,8 @@ python server.py [--port 8765] [--lan] [--no-browser]
 每次写入前备份上一版到 state.bak.json，另外每天保留一份 data/backups/state-YYYYMMDD.json。
 """
 import argparse
+import gzip
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -28,7 +30,7 @@ import webbrowser
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -47,6 +49,9 @@ ALLOWED_NETS = [ipaddress.ip_network(n) for n in (
     "100.64.0.0/10", "fd7a:115c:a1e0::/48",              # Tailscale
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",     # 局域网
 )]
+# 浏览器拉取这两个文件时不带 cookie，且内容不敏感，免口令
+PUBLIC_PATHS = {"/manifest.json", "/icon.svg"}
+COMPRESSIBLE = {".html", ".js", ".css", ".json", ".svg", ".txt"}
 TOKEN = ""
 
 
@@ -59,6 +64,20 @@ def load_bank() -> list:
             seen.add(q["id"])
             questions.append(q)
     return questions
+
+
+# 题库序列化+压缩结果按文件修改时间缓存，题库没变就直接复用（并让浏览器走 304）
+_bank_cache = {"key": None}
+
+
+def bank_payload() -> tuple[bytes, bytes, str]:
+    files = sorted(BANK.glob("*.json"))
+    key = tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files)
+    if _bank_cache["key"] != key:
+        raw = json.dumps(load_bank(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        _bank_cache.update(key=key, raw=raw, gz=gzip.compress(raw, 6),
+                           etag='"%s"' % hashlib.sha1(raw).hexdigest()[:16])
+    return _bank_cache["raw"], _bank_cache["gz"], _bank_cache["etag"]
 
 
 # ---------- 状态存取 ----------
@@ -144,29 +163,70 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=str(STATIC), **kw)
 
     def log_message(self, fmt, *args):
-        if "/api/" in (args[0] if args else ""):
+        if args and "/api/" in str(args[0]):
             return
         super().log_message(fmt, *args)
 
-    def end_headers(self):
-        self.send_header("Cache-Control", "no-store")
-        super().end_headers()
+    def accepts_gzip(self) -> bool:
+        return "gzip" in (self.headers.get("Accept-Encoding") or "")
+
+    def not_modified(self, etag, cache) -> bool:
+        if self.headers.get("If-None-Match") != etag:
+            return False
+        self.send_response(304)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
+    def send_body(self, body: bytes, ctype: str, code=200, etag=None, cache="no-store", gz=None, compress=True):
+        """发送响应：可压缩时 gzip，带 ETag 时支持 304"""
+        if etag and self.not_modified(etag, cache):
+            return
+        if compress and self.accepts_gzip() and len(body) > 1024:
+            body = gz if gz is not None else gzip.compress(body, 6)
+            encoded = True
+        else:
+            encoded = False
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
+        if etag:
+            self.send_header("ETag", etag)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_json(self, obj, code=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.send_body(body, "application/json; charset=utf-8", code)
+
+    def serve_static(self, path: str):
+        """静态文件：压缩 + ETag 协商缓存（no-cache = 每次问一下有没有变，没变返回 304）"""
+        path = unquote(path)
+        if path.endswith("/"):
+            path += "index.html"
+        f = (STATIC / path.lstrip("/")).resolve()
+        if STATIC.resolve() not in f.parents or not f.is_file():
+            return self.send_error(404)
+        st = f.stat()
+        etag = '"%x-%x"' % (st.st_mtime_ns, st.st_size)
+        ctype = self.guess_type(str(f))
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json", "image/svg+xml"):
+            ctype += "; charset=utf-8"
+        # 第三方库内容固定，缓存一周；自己的代码每次协商
+        cache = "public, max-age=604800" if path.startswith("/vendor/") else "no-cache"
+        if self.not_modified(etag, cache):
+            return
+        self.send_body(f.read_bytes(), ctype, etag=etag, cache=cache, compress=f.suffix in COMPRESSIBLE)
 
     def send_html(self, text, code=200):
-        body = text.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_body(text.encode("utf-8"), "text/html; charset=utf-8", code)
 
     def authorized(self) -> bool:
         """本机直接放行；其他来源必须在允许网段内且带正确口令。返回 False 时已经写好响应。"""
@@ -177,6 +237,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(403)
             return False
         url = urlsplit(self.path)
+        if url.path in PUBLIC_PATHS:
+            return True
         key = parse_qs(url.query).get("key", [""])[0]
         if key:
             if hmac.compare_digest(key, TOKEN):
@@ -212,15 +274,14 @@ class Handler(SimpleHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path == "/api/bank":
-            return self.send_json(load_bank())
+            raw, gz, etag = bank_payload()
+            return self.send_body(raw, "application/json; charset=utf-8", etag=etag, cache="no-cache", gz=gz)
         if path == "/api/state":
             with LOCK:
                 return self.send_json(read_state())
-        return super().do_GET()
+        return self.serve_static(path)
 
-    def do_HEAD(self):
-        if self.authorized():
-            super().do_HEAD()
+    do_HEAD = do_GET
 
     def do_POST(self):
         if not self.authorized():
@@ -278,6 +339,7 @@ def main():
     ap.add_argument("--lan", action="store_true", help="允许 Tailscale/局域网设备访问（需要口令）")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
+    USER_DATA.mkdir(parents=True, exist_ok=True)
     srv = ThreadingHTTPServer(("0.0.0.0" if args.lan else "127.0.0.1", args.port), Handler)
     url = f"http://127.0.0.1:{args.port}/"
     print(f"八股复习站已启动: {url}  (Ctrl+C 退出)")

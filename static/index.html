@@ -24,7 +24,14 @@
   <span class="save-state" id="save-state" aria-live="polite"></span>
   <button class="icon-btn" id="theme-btn" title="切换深色/浅色" aria-label="切换深色/浅色">◐</button>
 </header>
-<main id="app" tabindex="-1"><p class="muted center">加载中…</p></main>
+<main id="app" tabindex="-1"><p class="muted center" id="loading">加载中…</p></main>
+<script>
+  // 脚本或题库迟迟没加载完时给个提示，不然只能干等
+  setTimeout(function () {
+    var el = document.getElementById('loading');
+    if (el) el.innerHTML += '<br><small>网络比较慢，还在加载。手机上可以检查 Tailscale 是否连通，或者稍后刷新重试。</small>';
+  }, 10000);
+</script>
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="dlg">
   <form method="dialog">
